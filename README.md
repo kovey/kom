@@ -1,49 +1,49 @@
 # kom
 
-`kom` 是一个基于 gRPC 的 Go 微服务脚手架，提供服务生命周期管理、配置校验、健康检查、反射、TLS/mTLS、鉴权、限流、Prometheus 指标、探针与管理台等生产能力。
+`kom` is a gRPC-based Go microservice scaffold that provides production capabilities such as service lifecycle management, config validation, health checks, reflection, TLS/mTLS, authentication, rate limiting, Prometheus metrics, probes, and an admin console.
 
-## 环境要求（Requirements）
+## Requirements
 
-- Go 1.26.12 或更高修复版本（`go.mod` 声明 `go 1.26.12`，Dockerfile 基础镜像 `golang:1.26.12`）。
+- Go 1.26.12 or a later patched release (`go.mod` declares `go 1.26.12`; the Dockerfile base image is `golang:1.26.12`).
 
-## 架构与包职责
+## Architecture and package responsibilities
 
 ```text
 kom
-├── env.go                 # 环境变量常量（APP_* / SERV_* / ETCD_* 等）
-├── context/               # 追踪上下文、span/trace id 编解码与 W3C traceparent 解析
-├── tools/                 # 通用工具：CDK 生成、时间与 JSON 序列化
+├── env.go                 # Environment variables constants (APP_* / SERV_* / ETCD_*, etc.)
+├── context/               # Trace context, span/trace id encoding/decoding and W3C traceparent parsing
+├── tools/                 # Common tools: CDK generation, time and JSON serialization
 ├── internal/
-│   ├── meta/              # 基于反射的服务元数据（方法/参数/返回值）
-│   ├── html/              # 管理台 HTML 模板文本
-│   ├── metrics/           # Prometheus 文本指标注册表
-│   ├── serv.go            # 并发安全的服务元数据目录
-│   ├── admin*.go          # 管理台 HTTP 服务与处理器（独立 ServeMux）
-│   ├── probe.go           # /healthz /readyz /metrics 探针
-│   └── auth.go            # 管理台/探针 token 鉴权
-├── service/               # gRPC 服务生命周期与治理拦截器
-│   ├── options.go         # Options 与包级状态
+│   ├── meta/              # Reflection-based service metadata (methods/params/return values)
+│   ├── html/              # Admin console HTML template text
+│   ├── metrics/           # Prometheus text metrics registry
+│   ├── serv.go            # Concurrency-safe service metadata catalog
+│   ├── admin*.go          # Admin console HTTP server and handlers (dedicated ServeMux)
+│   ├── probe.go           # /healthz /readyz /metrics probes
+│   └── auth.go            # Admin console/probe token authentication
+├── service/               # gRPC service lifecycle and governance interceptors
+│   ├── options.go         # Options and package-level state
 │   ├── server.go          # Init/Bind/Serve/Listen/Stop/GracefulStop/Shutdown
-│   ├── register.go        # etcd 注册与反注册
-│   ├── recovery.go        # panic 恢复（返回 codes.Internal）
-│   ├── container.go       # trace/span 上下文注入
-│   ├── timeout.go         # 默认请求超时
-│   ├── auth.go            # token 鉴权
-│   ├── limit.go           # 并发上限与令牌桶限流
-│   ├── metrics.go         # 请求计数与耗时指标
-│   └── logger.go          # 结构化请求日志
-├── server/                # 面向使用者的服务入口（cli-go v2）
-│   ├── config.go / config_validate.go / config_tls.go  # 配置解析与校验
-│   ├── server.go / lifecycle.go                       # 生命周期与关闭顺序
+│   ├── register.go        # etcd register and deregister
+│   ├── recovery.go        # Panic recovery (returns codes.Internal)
+│   ├── container.go       # trace/span context injection
+│   ├── timeout.go         # Default request timeout
+│   ├── auth.go            # Token authentication
+│   ├── limit.go           # Concurrency cap and token bucket rate limiting
+│   ├── metrics.go         # Request count and latency metrics
+│   └── logger.go          # Structured request logging
+├── server/                # User-facing service entry point (cli-go v2)
+│   ├── config.go / config_validate.go / config_tls.go  # Config parsing and validation
+│   ├── server.go / lifecycle.go                       # Lifecycle and shutdown order
 │   ├── event.go                                       # EventInterface / EventBase / ShutdownHook
-│   ├── pprof.go                                       # 独立 mux 的 pprof 服务
-│   └── run.go                                         # CLI 启动入口
-└── cmd/kom/               # 最小可运行入口
+│   ├── pprof.go                                       # pprof service on a dedicated mux
+│   └── run.go                                         # CLI entry point
+└── cmd/kom/               # Minimal runnable entry point
 ```
 
-## 快速开始
+## Quick start
 
-实现 `server.EventInterface`（可直接嵌入 `server.EventBase` 复用默认实现），然后调用 `server.Run`：
+Implement `server.EventInterface` (you can embed `server.EventBase` to reuse the default implementation), then call `server.Run`:
 
 ```go
 package main
@@ -58,17 +58,17 @@ type myEvent struct {
 }
 
 func (e *myEvent) OnBefore(a app.AppInterface) error {
-	// 在服务初始化前执行，例如注册依赖
+	// Runs before the service is initialized, e.g. to register dependencies
 	return nil
 }
 
 func (e *myEvent) OnRun(a app.AppInterface) error {
-	// 服务监听后执行
+	// Runs after the service starts listening
 	return nil
 }
 
 func (e *myEvent) OnShutdown() {
-	// 服务优雅关闭后执行（可选接口 server.ShutdownHook）
+	// Runs after the service shuts down gracefully (optional interface server.ShutdownHook)
 }
 
 func main() {
@@ -76,7 +76,7 @@ func main() {
 }
 ```
 
-启动与常用命令：
+Starting the service and common commands:
 
 ```bash
 cp .env.example .env
@@ -85,7 +85,7 @@ go run ./cmd/kom create --path=/path/to/.env
 go run ./cmd/kom --version
 ```
 
-注册 gRPC 服务：
+Registering a gRPC service:
 
 ```go
 import (
@@ -95,118 +95,118 @@ import (
 
 type svc struct{}
 
-func (s *svc) Desc() *grpc.ServiceDesc { /* 生成的 ServiceDesc */ }
+func (s *svc) Desc() *grpc.ServiceDesc { /* generated ServiceDesc */ }
 
 func init() {
 	service.Register(&svc{})
 }
 ```
 
-## 环境变量配置
+## Environment variables
 
-| 变量 | 默认值 | 说明 |
-|------|--------|------|
-| `APP_NAME` | 程序名 | 应用名称 |
-| `APP_TIME_ZONE` | `UTC` | 时区，非法值启动失败 |
-| `DEBUG_LEVEL` | `info` | 日志级别 |
-| `DEBUG_SHOW_FILE` | `1` | 是否输出文件名与行号 |
-| `DEBUG_FORMAT` | `text` | `json` 时启用 JSON 日志 |
-| `DEBUG_ASYNC_OPEN` | `Off` | 是否开启异步日志 |
-| `LOG_DIR` | 空 | 异步日志目录 |
-| `LOG_MAX` | `1024` | 异步日志保留数量 |
-| `SERV_HOST` | `0.0.0.0` | gRPC 监听地址 |
-| `SERV_PORT` | `8081` | gRPC 监听端口，合法范围 1..65535 |
-| `SERV_TTL` | `10` | etcd 租约秒数，`<=0` 回落默认值 |
-| `SERV_NAME` | `kom` | 服务名 |
-| `SERV_GROUP` | `default` | 服务分组 |
-| `SERV_WEIGHT` | `1` | 注册权重，须 `>=0` |
-| `SERV_VERSION` | `dev` | 服务版本 |
-| `SERV_MAX_RECV_SIZE` | `4194304` | 最大接收消息字节数，非法值回落默认 |
-| `SERV_MAX_SEND_SIZE` | `4194304` | 最大发送消息字节数，非法值回落默认 |
-| `SERV_REQUEST_TIMEOUT` | `10` | 默认请求超时秒数，`<=0` 回落默认 |
-| `SERV_SHUTDOWN_TIMEOUT` | `15` | 优雅关闭等待秒数，`<=0` 回落默认 |
-| `SERV_RATE_LIMIT_QPS` | `0` | QPS 限流，`<=0` 关闭 |
-| `SERV_MAX_INFLIGHT` | `0` | 最大并发请求数，`<=0` 关闭 |
-| `SERV_REFLECTION_OPEN` | `false` | 是否启用 gRPC reflection |
-| `SERV_LOG_PAYLOAD` | `false` | 是否记录请求/响应体（会按 `SERV_LOG_MAX_BODY` 截断） |
-| `SERV_LOG_MAX_BODY` | `1024` | 请求/响应日志最大字节数 |
-| `SERV_AUTH_TOKEN` | 空 | gRPC 服务鉴权 token（`authorization: Bearer <token>` 或 `x-api-token`，空则关闭鉴权） |
-| `SERV_TLS_OPEN` | `false` | 是否启用 TLS |
-| `SERV_TLS_CERT` | 空 | 服务端证书路径（TLS 开启时必填） |
-| `SERV_TLS_KEY` | 空 | 服务端私钥路径（TLS 开启时必填） |
-| `SERV_TLS_CA` | 空 | CA 证书路径（双向认证时必填） |
-| `SERV_TLS_CLIENT_AUTH` | `false` | 是否要求并校验客户端证书（mTLS） |
-| `APP_ETCD_OPEN` | `false` | 是否向 etcd 注册 |
-| `ETCD_ENDPOINTS` | 空 | etcd 地址，逗号分隔（开启时不能为空） |
-| `ETCD_TIMEOUT` | `30` | etcd 超时秒数（开启时须 `>0`） |
-| `ETCD_USERNAME` | 空 | etcd 用户名 |
-| `ETCD_PASSWORD` | 空 | etcd 密码 |
-| `ETCD_NAMESPACE` | `default` | etcd 命名空间 |
-| `APP_PPROF_OPEN` | `false` | 是否开启 pprof |
-| `APP_PPROF_HOST` | `127.0.0.1` | pprof 绑定地址 |
-| `APP_PPROF_PORT` | `SERV_PORT+10001` | pprof 端口 |
-| `APP_TEST_OPEN` | `false` | 是否开启管理台 |
-| `APP_TEST_HOST` | `127.0.0.1` | 管理台绑定地址 |
-| `APP_TEST_PORT` | `SERV_PORT+10000` | 管理台端口 |
-| `APP_TEST_BODY_LIMIT` | `1048576` | 管理台请求体上限字节数 |
-| `APP_ADMIN_TOKEN` | 空 | 管理台/pprof 鉴权 token |
-| `SERV_METRICS_OPEN` | `false` | 是否开启指标与探针 |
-| `SERV_METRICS_HOST` | `127.0.0.1` | 指标与探针绑定地址 |
-| `SERV_METRICS_PORT` | `SERV_PORT+10002` | 指标与探针端口 |
-| `SERV_METRICS_TOKEN` | 回退 `APP_ADMIN_TOKEN` | `/metrics` 鉴权 token |
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `APP_NAME` | program name | Application name |
+| `APP_TIME_ZONE` | `UTC` | Time zone; startup fails on an invalid value |
+| `DEBUG_LEVEL` | `info` | Log level |
+| `DEBUG_SHOW_FILE` | `1` | Whether to output the file name and line number |
+| `DEBUG_FORMAT` | `text` | JSON logging is enabled when set to `json` |
+| `DEBUG_ASYNC_OPEN` | `Off` | Whether to enable asynchronous logging |
+| `LOG_DIR` | empty | Asynchronous log directory |
+| `LOG_MAX` | `1024` | Number of async log files to keep |
+| `SERV_HOST` | `0.0.0.0` | gRPC listen address |
+| `SERV_PORT` | `8081` | gRPC listen port; valid range 1..65535 |
+| `SERV_TTL` | `10` | etcd lease in seconds; `<=0` falls back to the default |
+| `SERV_NAME` | `kom` | Service name |
+| `SERV_GROUP` | `default` | Service group |
+| `SERV_WEIGHT` | `1` | Registration weight, must be `>=0` |
+| `SERV_VERSION` | `dev` | Service version |
+| `SERV_MAX_RECV_SIZE` | `4194304` | Maximum received message size in bytes; invalid values fall back to the default |
+| `SERV_MAX_SEND_SIZE` | `4194304` | Maximum sent message size in bytes; invalid values fall back to the default |
+| `SERV_REQUEST_TIMEOUT` | `10` | Default request timeout in seconds; `<=0` falls back to the default |
+| `SERV_SHUTDOWN_TIMEOUT` | `15` | Graceful shutdown wait in seconds; `<=0` falls back to the default |
+| `SERV_RATE_LIMIT_QPS` | `0` | QPS rate limit; `<=0` disables it |
+| `SERV_MAX_INFLIGHT` | `0` | Maximum concurrent requests; `<=0` disables it |
+| `SERV_REFLECTION_OPEN` | `false` | Whether to enable gRPC reflection |
+| `SERV_LOG_PAYLOAD` | `false` | Whether to log request/response bodies (truncated per `SERV_LOG_MAX_BODY`) |
+| `SERV_LOG_MAX_BODY` | `1024` | Maximum bytes logged for request/response bodies |
+| `SERV_AUTH_TOKEN` | empty | gRPC service auth token (`authorization: Bearer <token>` or `x-api-token`; empty disables authentication) |
+| `SERV_TLS_OPEN` | `false` | Whether to enable TLS |
+| `SERV_TLS_CERT` | empty | Server certificate path (required when TLS is enabled) |
+| `SERV_TLS_KEY` | empty | Server private key path (required when TLS is enabled) |
+| `SERV_TLS_CA` | empty | CA certificate path (required for mutual TLS) |
+| `SERV_TLS_CLIENT_AUTH` | `false` | Whether to require and verify client certificates (mTLS) |
+| `APP_ETCD_OPEN` | `false` | Whether to register with etcd |
+| `ETCD_ENDPOINTS` | empty | etcd addresses, comma-separated (must not be empty when enabled) |
+| `ETCD_TIMEOUT` | `30` | etcd timeout in seconds (must be `>0` when enabled) |
+| `ETCD_USERNAME` | empty | etcd username |
+| `ETCD_PASSWORD` | empty | etcd password |
+| `ETCD_NAMESPACE` | `default` | etcd namespace |
+| `APP_PPROF_OPEN` | `false` | Whether to enable pprof |
+| `APP_PPROF_HOST` | `127.0.0.1` | pprof bind address |
+| `APP_PPROF_PORT` | `SERV_PORT+10001` | pprof port |
+| `APP_TEST_OPEN` | `false` | Whether to enable the admin console |
+| `APP_TEST_HOST` | `127.0.0.1` | Admin console bind address |
+| `APP_TEST_PORT` | `SERV_PORT+10000` | Admin console port |
+| `APP_TEST_BODY_LIMIT` | `1048576` | Maximum admin console request body size in bytes |
+| `APP_ADMIN_TOKEN` | empty | Admin console/pprof auth token |
+| `SERV_METRICS_OPEN` | `false` | Whether to enable metrics and probes |
+| `SERV_METRICS_HOST` | `127.0.0.1` | Metrics and probe bind address |
+| `SERV_METRICS_PORT` | `SERV_PORT+10002` | Metrics and probe port |
+| `SERV_METRICS_TOKEN` | falls back to `APP_ADMIN_TOKEN` | `/metrics` auth token |
 
-## 安全说明
+## Security notes
 
-- `pprof`、管理台、metrics 探针默认全部关闭。
-- 默认只绑定回环地址 `127.0.0.1`；如需绑定非回环地址，必须配置 `APP_ADMIN_TOKEN`（metrics 可用 `SERV_METRICS_TOKEN`），否则配置校验直接失败。
-- 管理台、pprof 使用独立 `http.ServeMux`，不会注册到 `http.DefaultServeMux`；请求可用 `Authorization: Bearer <token>` 或 `X-Admin-Token` 鉴权。
-- 管理台请求体默认限制 1MiB，超限返回 `413`。
-- 所有 HTTP 服务都配置了读、写、空闲超时。
-- 默认关闭 TLS 与 reflection；生产环境建议开启 TLS/mTLS 并通过环境变量或密钥管理服务注入证书与 token，不要把凭据写入代码或提交到仓库。
-- 仓库中的测试不使用真实 etcd、外网或固定端口，也不包含硬编码密钥或私钥。
+- `pprof`, the admin console, and the metrics probe are all disabled by default.
+- By default only the loopback address `127.0.0.1` is bound; if you need a non-loopback address, you must configure `APP_ADMIN_TOKEN` (metrics may use `SERV_METRICS_TOKEN`), otherwise config validation fails immediately.
+- The admin console and pprof use their own `http.ServeMux` and are never registered on `http.DefaultServeMux`; requests can be authenticated with `Authorization: Bearer <token>` or `X-Admin-Token`.
+- Admin console request bodies are limited to 1MiB by default; larger requests return `413`.
+- Every HTTP server has read, write, and idle timeouts configured.
+- TLS and reflection are disabled by default; in production, enable TLS/mTLS and inject certificates and tokens through environment variables or a secret management service. Never write credentials into code or commit them to the repository.
+- The repository's tests do not use a real etcd, external networks, or fixed ports, and contain no hardcoded secrets or private keys.
 
-## 治理能力
+## Governance features
 
-- **gRPC Health**：`/grpc.health.v1.Health/Check`，启动前 `NOT_SERVING`，`Serve` 开始后 `SERVING`，关闭时回到 `NOT_SERVING`。
-- **Reflection**：`SERV_REFLECTION_OPEN=true` 时注册 gRPC reflection。
-- **TLS/mTLS**：通过 `SERV_TLS_*` 配置，最低 TLS 1.2。
-- **鉴权**：`Options.AuthToken` 非空时校验 `authorization: Bearer <token>` 或 `x-api-token`，健康检查豁免。
-- **限流与并发保护**：令牌桶限流与最大并发请求保护，超限返回 `ResourceExhausted`。
-- **指标与探针**：`/metrics` 输出 Prometheus 文本指标 `kom_requests_total` 与 `kom_request_duration_seconds`；`/healthz`、`/readyz` 返回 `200 ok` 或 `503 unavailable`。
-- **生命周期顺序**：启动先成功监听再注册服务中心；关闭先反注册，再优雅停止（超时后强制停止），最后调用 `ShutdownHook.OnShutdown`。
+- **gRPC Health**: `/grpc.health.v1.Health/Check`; `NOT_SERVING` before startup, `SERVING` after `Serve` begins, and back to `NOT_SERVING` on shutdown.
+- **Reflection**: gRPC reflection is registered when `SERV_REFLECTION_OPEN=true`.
+- **TLS/mTLS**: configured via `SERV_TLS_*`, with a minimum of TLS 1.2.
+- **Authentication**: when `Options.AuthToken` is non-empty, `authorization: Bearer <token>` or `x-api-token` is verified; health checks are exempt.
+- **Rate limiting and concurrency protection**: token bucket rate limiting plus a maximum concurrent request guard; excess requests return `ResourceExhausted`.
+- **Metrics and probes**: `/metrics` exposes the Prometheus text metrics `kom_requests_total` and `kom_request_duration_seconds`; `/healthz` and `/readyz` return `200 ok` or `503 unavailable`.
+- **Lifecycle order**: startup listens successfully first and then registers with the service center; shutdown deregisters first, then stops gracefully (forced stop after timeout), and finally calls `ShutdownHook.OnShutdown`.
 
-## cli-go v2 迁移说明
+## cli-go v2 migration
 
-- 模块路径：`github.com/kovey/cli-go/v2` v2.0.0；`github.com/kovey/debug-go` v0.1.8。
-- 使用 `app.New` 创建应用、`cli.SetServ(serv)` 绑定服务、`cli.Run()` 启动；不再使用 v1 的 `app.NewApp`。
-- 使用 `app.TypeString`、`app.CommandStart`、`app.ErrNotRestart` 等 v2 符号；`env` 包改为 `github.com/kovey/cli-go/v2/env`。
-- `.env` 由 v2 在 `app.New` 时自动加载（若存在），`server.Init` 不再强制要求 `.env` 文件。
-- 未知子命令返回错误，不会启动服务；`create` 子命令在无事件实现时返回明确错误。
+- Module paths: `github.com/kovey/cli-go/v2` v2.0.0; `github.com/kovey/debug-go` v0.1.8.
+- Use `app.New` to create the application, `cli.SetServ(serv)` to bind the service, and `cli.Run()` to start; the v1 `app.NewApp` is no longer used.
+- Use the v2 symbols `app.TypeString`, `app.CommandStart`, `app.ErrNotRestart`, etc.; the `env` package is now `github.com/kovey/cli-go/v2/env`.
+- `.env` is loaded automatically by v2 during `app.New` (if present); `server.Init` no longer requires a `.env` file.
+- Unknown subcommands return an error and do not start the service; the `create` subcommand returns an explicit error when no event implementation is provided.
 
-## 开发与测试
+## Development and testing
 
 ```bash
 make build       # go build ./...
 make vet         # go vet ./...
 make test        # go test ./...
 make test-race   # go test -race ./...
-make cover       # 生成 coverage/cover.out 并校验总覆盖率 >= 70%
+make cover       # generate coverage/cover.out and verify total coverage >= 70%
 make check       # fmt + vet + test + cover + build
 ```
 
 ### GitHub Actions workflows
 
-工作流位于 `.github/workflows/`，统一使用 Go 1.26.12，仅使用内置 `GITHUB_TOKEN` 声明权限，不硬编码任何凭据；所有 action 均引用固定版本标签（不使用可变分支）。
+The workflows live in `.github/workflows/` and all use Go 1.26.12, declare permissions solely with the built-in `GITHUB_TOKEN`, hardcode no credentials, and pin every action to a fixed version tag (no mutable branches).
 
-| 文件 | 触发条件 | 主要任务 | 权限 |
-|------|----------|----------|------|
-| `ci.yml` | `push` 到 `master`/`main`、`pull_request` | go mod download、gofmt 检查、`go vet ./...`、`go test -race ./...`、覆盖率检查（≥70%）、`go build ./...`；同一分支并发运行自动取消旧任务（`concurrency`） | `contents: read` |
-| `security.yml` | `push` 到 `master`/`main`、`pull_request`、每周定时（cron `0 3 * * 1`）、手动 `workflow_dispatch` | 安装固定版本 `govulncheck@v1.11.0` 并执行 `govulncheck ./...` 做依赖漏洞扫描 | `contents: read` |
-| `release.yml` | 仅推送 `v*` tag | 矩阵构建 `linux/amd64`、`linux/arm64` 的 `cmd/kom` 静态二进制（`CGO_ENABLED=0`，`-trimpath -ldflags="-s -w"`），生成 `.sha256` 校验文件，在 `publish` job 校验后通过 `gh release create` 创建 GitHub Release | 顶层 `contents: read`，`publish` job `contents: write` |
+| File | Triggers | Main tasks | Permissions |
+|------|----------|------------|-------------|
+| `ci.yml` | `push` to `master`/`main`, `pull_request` | go mod download, gofmt check, `go vet ./...`, `go test -race ./...`, coverage check (≥70%), `go build ./...`; concurrent runs on the same branch automatically cancel older runs (`concurrency`) | `contents: read` |
+| `security.yml` | `push` to `master`/`main`, `pull_request`, weekly schedule (cron `0 3 * * 1`), manual `workflow_dispatch` | Install the pinned `govulncheck@v1.11.0` and run `govulncheck ./...` for dependency vulnerability scanning | `contents: read` |
+| `release.yml` | Pushing `v*` tags only | Matrix build of static `cmd/kom` binaries for `linux/amd64` and `linux/arm64` (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`), generate `.sha256` checksum files, verify them in the `publish` job, then create a GitHub Release via `gh release create` | top-level `contents: read`, `publish` job `contents: write` |
 
-## 安全升级说明
+## Security upgrades
 
-- Go 工具链要求 Go 1.26.12+，修复标准库 `crypto/tls`、`crypto/x509`、`encoding/asn1`、`html/template`、`net/http`、`net/textproto`、`mime/multipart` 中的漏洞（修复于 go1.26.6 ~ go1.26.12）。
-- `google.golang.org/grpc` 升级到 v1.86.0（修复 gRPC 鉴权绕过、OOM 与 panic 类漏洞）。
-- `golang.org/x/net` 升级到 v0.65.0（修复 x/net HTTP/2 DoS 类漏洞）。
-- `go.etcd.io/etcd/client/v3`、`go.etcd.io/etcd/api/v3`、`go.etcd.io/etcd/client/pkg/v3` 升级到 v3.5.37（修复 GO-2026-6107：Unbounded TLS handshake goroutines）。
+- The Go toolchain requires Go 1.26.12+, fixing vulnerabilities in the standard library `crypto/tls`, `crypto/x509`, `encoding/asn1`, `html/template`, `net/http`, `net/textproto`, and `mime/multipart` (fixed across go1.26.6 ~ go1.26.12).
+- `google.golang.org/grpc` upgraded to v1.86.0 (fixes gRPC auth bypass, OOM, and panic vulnerabilities).
+- `golang.org/x/net` upgraded to v0.65.0 (fixes x/net HTTP/2 DoS vulnerabilities).
+- `go.etcd.io/etcd/client/v3`, `go.etcd.io/etcd/api/v3`, and `go.etcd.io/etcd/client/pkg/v3` upgraded to v3.5.37 (fixes GO-2026-6107: Unbounded TLS handshake goroutines).
