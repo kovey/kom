@@ -1,228 +1,140 @@
 package server
 
 import (
-	"context"
+	"errors"
 	"fmt"
-	"os"
-	"strings"
+	"net/http"
+	"sync"
+	"sync/atomic"
 	"time"
 
-	"net/http"
-	_ "net/http/pprof"
-
-	"github.com/kovey/cli-go/app"
-	"github.com/kovey/cli-go/env"
-	"github.com/kovey/cli-go/util"
+	"github.com/kovey/cli-go/v2/app"
+	"github.com/kovey/cli-go/v2/util"
 	"github.com/kovey/debug-go/debug"
-	"github.com/kovey/discovery/etcd"
-	"github.com/kovey/discovery/krpc"
-	"github.com/kovey/kom"
-	"github.com/kovey/kom/internal"
-	"github.com/kovey/kom/service"
-	"google.golang.org/grpc"
 )
 
 const (
-	command_create = "create"
-	arg_path       = "path"
+	commandCreate = "create"
+	argPath       = "path"
 )
 
 type server struct {
 	*app.ServBase
-	e     EventInterface
-	pprof *http.Server
+	e            EventInterface
+	cfg          *serverConfig
+	pprof        *http.Server
+	httpServers  []*http.Server
+	ready        atomic.Bool
+	healthy      atomic.Bool
+	shutdownOnce sync.Once
+	registered   bool
 }
 
 func newServer(e EventInterface) *server {
-	return &server{ServBase: &app.ServBase{}, e: e}
-}
-
-func (s *server) Init(a app.AppInterface) error {
-	location, err := time.LoadLocation(os.Getenv("APP_TIME_ZONE"))
-	if err != nil {
-		return err
-	}
-	time.Local = location
-	if s.e != nil {
-		s.e.SetName(a.Name())
-	}
-
-	if os.Getenv("DEBUG_FORMAT") == "json" {
-		debug.UseJsonFormat()
-	}
-	return nil
-}
-
-func (s *server) runOther(a app.AppInterface) {
-	if s.e == nil {
-		return
-	}
-
-	if err := s.e.OnRun(a); err != nil {
-		debug.Erro("run event.OnRun failure, error: %s", err)
-	}
-}
-
-func (s *server) runMonitor(a app.AppInterface) {
-	if pprofOn, err := env.GetBool(kom.APP_PPROF_OPEN); err != nil || !pprofOn {
-		return
-	}
-
-	port, _ := env.GetInt(kom.SERV_PORT)
-	s.pprof = &http.Server{Addr: fmt.Sprintf("%s:%d", os.Getenv(kom.SERV_HOST), port+10001), Handler: http.DefaultServeMux}
-	if err := s.pprof.ListenAndServe(); err != nil {
-		if err != http.ErrServerClosed {
-			debug.Erro("listen pprof failure, error: %s", err)
-		}
-	}
-}
-
-func (s *server) runTest(a app.AppInterface) {
-	if testOn, err := env.GetBool(kom.APP_TEST_OPEN); err != nil || !testOn {
-		return
-	}
-
-	internal.Run(service.Tests())
-}
-
-func (s *server) start(a app.AppInterface) error {
-	if !env.CheckDefault() {
-		return fmt.Errorf(".env config not found, use create command get .env file")
-	}
-
-	if s.e != nil {
-		if err := s.e.OnBefore(a); err != nil {
-			return err
-		}
-	}
-
-	service.Init()
-	if open, err := env.GetBool(kom.APP_ETCD_OPEN); err == nil && open {
-		timeout, _ := env.GetInt(kom.ETCD_TIMEOUT)
-		conf := etcd.Config{
-			Endpoints:   strings.Split(os.Getenv(kom.ETCD_ENDPOINTS), ","),
-			DialTimeout: timeout,
-			Username:    os.Getenv(kom.ETCD_USERNAME),
-			Password:    os.Getenv(kom.ETCD_PASSWORD),
-			Namespace:   os.Getenv(kom.ETCD_NAMESPACE),
-		}
-		port, _ := env.GetInt(kom.SERV_PORT)
-		weight, _ := env.GetInt(kom.SERV_WEIGHT)
-		local := &krpc.Local{
-			Host:    os.Getenv(kom.SERV_HOST),
-			Port:    port,
-			Name:    krpc.ServiceName(os.Getenv(kom.SERV_NAME)),
-			Group:   os.Getenv(kom.SERV_GROUP),
-			Weight:  int64(weight),
-			Version: os.Getenv(kom.SERV_VERSION),
-		}
-		ttl, _ := env.GetInt("SERV_TTL")
-		if ttl <= 0 {
-			ttl = 10
-		}
-		if err := service.RegisterToCenter(conf, int64(ttl), local); err != nil {
-			return err
-		}
-	}
-
-	if s.e != nil {
-		if err := s.e.OnAfter(a); err != nil {
-			return err
-		}
-	}
-
-	a.RunChild(s.runMonitor)
-	a.RunChild(s.runTest)
-	a.RunChild(s.listen)
-	s.runOther(a)
-	port, _ := env.GetInt(kom.SERV_PORT)
-	debug.Info("app[%s] listen on [%s:%d]", a.Name(), os.Getenv(kom.SERV_HOST), port)
-	if err := service.Listen(os.Getenv(kom.SERV_HOST), port); err != nil {
-		if err == grpc.ErrServerStopped {
-			return nil
-		}
-
-		debug.Erro(err.Error())
-		return app.Err_Not_Restart
-	}
-
-	return nil
-}
-
-func (s *server) listen(a app.AppInterface) {
-	ctx := a.Context()
-	<-ctx.Done()
-	s.shutdown()
-}
-
-func (s *server) Run(a app.AppInterface) error {
-	method, err := a.Arg(0, app.TYPE_STRING)
-	if err != nil {
-		method, _ = a.Get(app.Ko_Command_Start)
-	}
-
-	switch method.String() {
-	case command_create:
-		if s.e != nil {
-			f, _ := a.Get(command_create, arg_path)
-			return s.e.CreateConfig(f.String())
-		}
-	default:
-		return s.start(a)
-	}
-
-	return nil
-}
-
-func (s *server) shutdown() {
-	service.Stop()
-	service.Shutdown()
-	if s.pprof != nil {
-		if err := s.pprof.Shutdown(context.Background()); err != nil {
-			debug.Erro("shutdown pprof failure, error: %s", err)
-		}
-	}
-
-	internal.Shutdown()
+	s := &server{ServBase: &app.ServBase{}, e: e}
+	s.healthy.Store(true)
+	return s
 }
 
 func (s *server) Flag(a app.AppInterface) error {
-	a.FlagArg(command_create, "create config file .env")
-	a.FlagLong(arg_path, util.RunDir(), app.TYPE_STRING, ".env file path created", "create")
+	a.FlagArg(commandCreate, "create config file .env")
+	a.FlagLong(argPath, util.RunDir(), app.TypeString, ".env file path created", commandCreate)
 	if s.e == nil {
 		return nil
 	}
-
 	return s.e.OnFlag(a)
 }
 
-func (s *server) Usage() {
-	if s.e == nil {
-		s.ServBase.Usage()
-		return
+func (s *server) Init(a app.AppInterface) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	s.cfg = cfg
+
+	if cfg.TimeZone != nil && time.Local != cfg.TimeZone {
+		time.Local = cfg.TimeZone
+	}
+	if cfg.DebugFormat == "json" {
+		debug.UseJsonFormat()
+	}
+	if s.e != nil && a != nil {
+		s.e.SetName(a.Name())
+	}
+	return nil
+}
+
+func (s *server) Run(a app.AppInterface) error {
+	method, err := a.Arg(0, app.TypeString)
+	if err != nil || method == nil {
+		return s.start(a)
 	}
 
-	if !s.e.Usage() {
+	command := method.String()
+	switch command {
+	case commandCreate:
+		return s.runCreate(a)
+	case app.CommandStart, "":
+		return s.start(a)
+	default:
+		return fmt.Errorf("unknown command: %s", command)
+	}
+}
+
+func (s *server) runCreate(a app.AppInterface) error {
+	if s.e == nil {
+		return errors.New("no event implementation: create config failed")
+	}
+
+	flag, err := a.Get(commandCreate, argPath)
+	if err != nil {
+		return err
+	}
+	if flag == nil {
+		return fmt.Errorf("flag[%s->%s] not found", commandCreate, argPath)
+	}
+	return s.e.CreateConfig(flag.String())
+}
+
+// Usage delegates to the event when it provides custom usage output.
+func (s *server) Usage() {
+	if s.e == nil || !s.e.Usage() {
 		s.ServBase.Usage()
 	}
 }
 
+// Version delegates to the event when it reports a version.
 func (s *server) Version() string {
 	if s.e != nil {
 		if version := s.e.Version(); version != "" {
 			return version
 		}
 	}
-
 	return s.ServBase.Version()
 }
 
+// Author delegates to the event when it reports an author.
 func (s *server) Author() string {
 	if s.e != nil {
 		if author := s.e.Author(); author != "" {
 			return author
 		}
 	}
-
 	return s.ServBase.Author()
+}
+
+// Ready reports whether the server has finished starting up.
+func (s *server) Ready(app.AppInterface) error {
+	if !s.ready.Load() {
+		return errors.New("service is not ready")
+	}
+	return nil
+}
+
+// Health reports whether the server is not shutting down.
+func (s *server) Health(app.AppInterface) error {
+	if !s.healthy.Load() {
+		return errors.New("service is shutting down")
+	}
+	return nil
 }

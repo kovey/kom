@@ -21,3 +21,13 @@
 go.work
 tests
 .DS_Store
+
+# DSH runtime ledgers
+.dsh/engineering-suite/missions/
+.dsh/engineering-suite/audit/
+.dsh/engineering-suite/state/
+.dsh/engineering-suite/specs/
+
+# Coverage reports
+coverage/*.out
+coverage/cover.out

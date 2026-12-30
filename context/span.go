@@ -1,10 +1,11 @@
 package context
 
 import (
+	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
-	"math/rand"
-	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,75 +21,106 @@ var bitmap = map[byte]byte{
 	'1': 23, '2': 24, '3': 25, '4': 26, '5': 27, '6': 28, '7': 29, '8': 30, '9': 31,
 }
 
-var r = rand.New(rand.NewSource(time.Now().UnixNano()))
+var fallbackCounter atomic.Uint64
 
-func _decode(data []byte) []byte {
-	var num uint32
-	count := len(data) - 1
-	if count != 6 {
-		panic("data char len not 7")
+// randomUint64 returns a cryptographically random 64-bit value. When the
+// system entropy source fails it falls back to a mixed timestamp/counter.
+func randomUint64() uint64 {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		return binary.BigEndian.Uint64(buf[:])
 	}
 
-	for i := count; i >= 0; i-- {
+	n := fallbackCounter.Add(1)
+	return uint64(time.Now().UnixNano()) ^ (n * 0x9e3779b97f4a7c15)
+}
+
+func _decode(data []byte) (uint32, error) {
+	if len(data) != 7 {
+		return 0, fmt.Errorf("data char len not 7: %d", len(data))
+	}
+
+	var num uint32
+	for i := 6; i >= 0; i-- {
 		tmp, ok := bitmap[data[i]]
 		if !ok {
-			panic(fmt.Sprintf("unkown char: %c", data[i]))
+			return 0, fmt.Errorf("unknown char: %c", data[i])
 		}
-		num += uint32(tmp) * (1 << (5 * i))
+		num += uint32(tmp) << (5 * uint(i))
 	}
 
-	dataBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(dataBytes, num)
-	return dataBytes
+	return num, nil
 }
 
+// DecodeUint64E decodes an encoded span string and reports invalid input as an
+// error instead of panicking.
+func DecodeUint64E(data []byte) (uint64, error) {
+	if len(data) != 15 {
+		return 0, fmt.Errorf("invalid span length: %d", len(data))
+	}
+	if data[7] != '-' {
+		return 0, errors.New("invalid span separator")
+	}
+
+	hi, err := _decode(data[:7])
+	if err != nil {
+		return 0, err
+	}
+	lo, err := _decode(data[8:])
+	if err != nil {
+		return 0, err
+	}
+
+	return uint64(hi)<<32 | uint64(lo), nil
+}
+
+// DecodeUint64 decodes an encoded span string, returning zero on invalid input.
 func DecodeUint64(data []byte) uint64 {
-	var split = 0
-	for index, char := range data {
-		if char == '-' {
-			split = index
-			break
-		}
+	val, err := DecodeUint64E(data)
+	if err != nil {
+		return 0
 	}
-
-	return binary.BigEndian.Uint64(append(_decode(data[0:split]), _decode(data[split+1:])...))
+	return val
 }
 
+// Decode decodes an encoded span string into a signed integer.
 func Decode(data []byte) int64 {
 	return int64(DecodeUint64(data))
 }
 
+// DecodeE decodes an encoded span string and reports invalid input as an error.
+func DecodeE(data []byte) (int64, error) {
+	val, err := DecodeUint64E(data)
+	if err != nil {
+		return 0, err
+	}
+	return int64(val), nil
+}
+
 func _encode(data uint32) []byte {
-	var result = []byte{bits[0], bits[0], bits[0], bits[0], bits[0], bits[0], bits[0]}
-	if data == 0 {
-		return result
+	result := []byte{bits[0], bits[0], bits[0], bits[0], bits[0], bits[0], bits[0]}
+	for i := 0; i < len(result) && data > 0; i++ {
+		result[i] = bits[data&31]
+		data >>= 5
 	}
-
-	index := 0
-	for data > 0 {
-		result[index] = bits[data&31]
-		data = data >> 5
-		index++
-	}
-
 	return result
 }
 
+// EncodeUint64 encodes a 64-bit value into a 15 character span string.
 func EncodeUint64(data uint64) []byte {
-	dataBytes := make([]byte, 8)
-	binary.BigEndian.PutUint64(dataBytes, data)
-	header := append(_encode(binary.BigEndian.Uint32(dataBytes[0:4])), '-')
-	return append(header, _encode(binary.BigEndian.Uint32(dataBytes[4:]))...)
+	result := make([]byte, 0, 15)
+	result = append(result, _encode(uint32(data>>32))...)
+	result = append(result, '-')
+	result = append(result, _encode(uint32(data))...)
+	return result
 }
 
+// Encode encodes a signed value into a 15 character span string.
 func Encode(data int64) []byte {
 	return EncodeUint64(uint64(data))
 }
 
+// SpanId returns a random, decodable, 15 character span identifier.
 func SpanId() string {
-	var builder strings.Builder
-	builder.Write(Encode(time.Now().UnixNano()))
-	builder.WriteByte('-')
-	builder.Write(Encode(r.Int63()))
-	return builder.String()
+	return string(EncodeUint64(randomUint64()))
 }
